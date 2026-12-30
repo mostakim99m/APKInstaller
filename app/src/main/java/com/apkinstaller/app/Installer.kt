@@ -57,6 +57,7 @@ object Installer {
     /** Forgets a finished install, so the next file starts clean. */
     fun reset() {
         if (busy) return
+        drop()
         bundle?.close()
         bundle = null
         confirm = null
@@ -71,6 +72,8 @@ object Installer {
         marked = null
         system = false
         val way = PlayStore.way(app, b)
+        wanted = false
+        if (way == PlayStore.Way.SYSTEM || way == PlayStore.Way.SHIZUKU) drop()
         if (way == PlayStore.Way.SYSTEM) {
             system = true
             before = updated(app, b.pkg)
@@ -89,18 +92,67 @@ object Installer {
             }
             return
         }
+        wanted = true
+        val c = copy?.takeIf { it.b === b && it.parts == b.chosen } ?: prepare(app, b)
+        if (c.ready) commit(c) else set(State.Copying(c.done, total, false))
+    }
+
+    /** The app's files handed to Android, ready to be installed with [commit]. */
+    private class Copy(val app: Context, val b: Bundle, val parts: Set<String>) {
+        @Volatile var id = -1
+        @Volatile var done = 0L
+        @Volatile var dropped = false
+        /** Main thread only. */
+        var ready = false
+    }
+
+    private var copy: Copy? = null
+    /** True when the person asked for the install; false while a copy is only kept ready. */
+    private var wanted = false
+
+    private fun abandon(c: Context, id: Int) {
+        if (id >= 0) try { c.packageManager.packageInstaller.abandonSession(id) } catch (_: Exception) { }
+    }
+
+    /** Removes copies left over from an install that was cut off; they only take up space. */
+    fun clean(c: Context) {
+        if (busy || copy != null) return
+        try { c.packageManager.packageInstaller.mySessions.forEach { abandon(c, it.sessionId) } } catch (_: Exception) { }
+    }
+
+    private fun drop() {
+        val c = copy ?: return
+        copy = null
+        c.dropped = true
+        // a copy still being written is removed by its own thread
+        if (c.ready) abandon(c.app, c.id)
+    }
+
+    private fun prepare(app: Context, b: Bundle): Copy {
+        drop()
+        clean(app)
+        val c = Copy(app, b, b.chosen.toSet())
+        val total = b.installSize
+        val entries = b.chosenEntries()
+        copy = c
         thread(name = "install") {
-            var id = -1
-            val pi = app.packageManager.packageInstaller
             try {
-                // left over when an earlier install was cut off; they only take up space
-                pi.mySessions.forEach { try { pi.abandonSession(it.sessionId) } catch (_: Exception) { } }
+                val pi = app.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setAppPackageName(b.pkg)
                 params.setSize(total)
-                id = pi.createSession(params)
-                pi.openSession(id).use { s ->
-                    val step = progress(total, false)
+                c.id = pi.createSession(params)
+                var last = 0L
+                val step = { n: Long ->
+                    if (c.dropped) throw IOException("No longer needed")
+                    c.done += n
+                    val now = System.nanoTime()
+                    if (now - last > 100_000_000L) {
+                        last = now
+                        main.post { if (copy === c && wanted && state is State.Copying) set(State.Copying(c.done, total, false)) }
+                    }
+                }
+                pi.openSession(c.id).use { s ->
                     s.openWrite("base.apk", 0, b.base.length()).use { o ->
                         b.base.inputStream().use { i ->
                             val buf = ByteArray(1 shl 17)
@@ -108,22 +160,40 @@ object Installer {
                         }
                         s.fsync(o)
                     }
-                    b.chosenEntries().forEachIndexed { n, e ->
+                    entries.forEachIndexed { n, e ->
                         s.openWrite("part$n.apk", 0, e.size).use { o -> b.zip.copy(e, o, step); s.fsync(o) }
                     }
-                    val back = Intent(app, InstallReceiver::class.java).setPackage(app.packageName)
-                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                        (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-                    val sender = PendingIntent.getBroadcast(app, id, back, flags).intentSender
-                    val started = id
-                    main.post { session = started; set(State.Finishing) }
-                    s.commit(sender)
+                }
+                main.post {
+                    c.ready = true
+                    if (c.dropped) abandon(app, c.id) else if (wanted) commit(c)
                 }
             } catch (e: Exception) {
-                if (id >= 0) try { pi.abandonSession(id) } catch (_: Exception) { }
+                abandon(app, c.id)
                 val p = if (e is IOException && (b.spaceNeeded > freeSpace() || "ENOSPC" in e.message.orEmpty())) Problems.storage
                     else Problem("Could not install", e.message ?: "Android gave no reason. Try again.")
-                main.post { fail(app, b, p) }
+                main.post { if (copy === c) { copy = null; if (wanted) fail(app, b, p) } }
+            }
+        }
+        return c
+    }
+
+    private fun commit(c: Copy) {
+        copy = null
+        wanted = false
+        session = c.id
+        set(State.Finishing)
+        thread(name = "commit") {
+            try {
+                val back = Intent(c.app, InstallReceiver::class.java).setPackage(c.app.packageName)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val sender = PendingIntent.getBroadcast(c.app, c.id, back, flags).intentSender
+                c.app.packageManager.packageInstaller.openSession(c.id).use { it.commit(sender) }
+            } catch (e: Exception) {
+                abandon(c.app, c.id)
+                main.post {
+                    if (session == c.id) { session = -1; fail(c.app, c.b, Problem("Could not install", e.message ?: "Android gave no reason. Try again.")) }
+                }
             }
         }
     }
@@ -235,7 +305,12 @@ object Installer {
     private fun fail(c: Context, b: Bundle, p: Problem, appInstalled: Boolean = false) {
         History.add(c, item(b, p.title))
         confirm = null
+        wanted = false
         set(State.Failed(p, appInstalled))
+        // Android deletes its copy when its question is cancelled. A new one is made in the background,
+        // so Install goes straight to the question; closing the page removes it.
+        if (p === Problems.cancelled && b.spaceNeeded < freeSpace() &&
+            PlayStore.way(c, b).let { it == PlayStore.Way.OFF || it == PlayStore.Way.NONE }) prepare(c.applicationContext, b)
     }
 
     private fun item(b: Bundle, error: String?) =

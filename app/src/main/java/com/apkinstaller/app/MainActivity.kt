@@ -105,6 +105,7 @@ class MainActivity : Page() {
             insets
         }
         setContentView(all)
+        Installer.clean(this)
         firstRunAbout()
     }
 
