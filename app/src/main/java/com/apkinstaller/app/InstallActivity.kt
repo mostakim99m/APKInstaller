@@ -33,6 +33,12 @@ class InstallActivity : Page() {
     /** Where notes and buttons go: the details, or the space under the ring. */
     private lateinit var into: LinearLayout
     private var visible = false
+    /** Android's question was opened and is gone again. */
+    private var answered = false
+    private var noAnswer = false
+    private val tooLong = Runnable {
+        if (Installer.state === Installer.State.Confirm) { noAnswer = true; show() }
+    }
     private var loading = 0
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
@@ -78,6 +84,10 @@ class InstallActivity : Page() {
 
     override fun refresh() {
         visible = true
+        if (Installer.state === Installer.State.Confirm && Installer.confirmShown && !answered) {
+            answered = true // back from Android's question; a big app may still need a while
+            body.postDelayed(tooLong, 12_000L + (Installer.bundle?.installSize ?: 0L) / 20_000L)
+        }
         Installer.listener = { show() }
         show()
     }
@@ -88,6 +98,7 @@ class InstallActivity : Page() {
     }
 
     override fun onDestroy() {
+        body.removeCallbacks(tooLong)
         if (Installer.bundle !== bundle) bundle?.close()
         if (isFinishing) { Installer.reset(); if (!Installer.busy) current = null }
         super.onDestroy()
@@ -118,9 +129,14 @@ class InstallActivity : Page() {
             }
             s === Installer.State.Finishing -> stage(b, b.icon, b.label, Ring.Mode.WAIT, "Checking and installing", null) { }
             s === Installer.State.Confirm -> {
-                stage(b, b.icon, b.label, Ring.Mode.WAIT, if (Installer.confirmShown) "Waiting for Android" else "Android asks you first", null) {
-                    into.addView(mainButton("Show the question") { ask() }, button())
-                    into.addView(plainButton("Cancel") { Installer.cancel(this) }, button())
+                // Android says at once when the question was cancelled, and then the page offers Install again.
+                // The buttons here are only for a question that went away without any answer.
+                stage(b, b.icon, b.label, Ring.Mode.WAIT, if (answered) "Installing" else "Waiting for your answer",
+                    if (noAnswer) "This takes long. If you closed Android's question without answering, tap Install." else null) {
+                    if (noAnswer) {
+                        into.addView(mainButton("Install") { ask() }, button())
+                        into.addView(plainButton("Cancel") { Installer.cancel(this) }, button())
+                    }
                 }
                 if (!Installer.confirmShown && visible) ask()
             }
@@ -164,6 +180,9 @@ class InstallActivity : Page() {
 
     private fun ask() {
         Installer.confirmShown = true
+        answered = false
+        noAnswer = false
+        body.removeCallbacks(tooLong)
         val i = Installer.confirm ?: return
         @Suppress("DEPRECATION")
         try { if (Installer.system) startActivityForResult(i, REQ_SYSTEM) else startActivity(i) } catch (_: Exception) { Installer.cancel(this) }
@@ -289,7 +308,7 @@ class InstallActivity : Page() {
     }
 
     private fun failed(b: Bundle, s: Installer.State.Failed) = stage(b, b.icon, b.label, Ring.Mode.FAILED, s.problem.title, help(s.problem)) {
-        into.addView(mainButton("Try again") {
+        into.addView(mainButton(if (s.problem === Problems.cancelled) "Install" else "Try again") {
             if (s.appInstalled) Installer.copyObb(this, b) else Installer.start(this, b)
         }, button())
         if (s.problem === Problems.signature || s.problem === Problems.downgrade) uninstallButton(b)

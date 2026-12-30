@@ -34,7 +34,7 @@ object Problems {
             has("NO_CERTIFICATES", "PARSE_FAILED", "INVALID_APK", "BAD_MANIFEST") || status == INVALID ->
                 Problem("The file is damaged", "Download it again and check that the download finished.")
             has("CONFLICTING_PROVIDER", "DUPLICATE_PERMISSION") -> clash(owner(message.orEmpty()))
-            status == ABORTED -> Problem("Installation cancelled", "Nothing was changed.")
+            status == ABORTED -> cancelled
             status == BLOCKED -> Problem("The phone blocked it",
                 "Play Protect, a work profile or the phone maker's own check stopped this app.")
             status == CONFLICT -> signature
@@ -64,6 +64,7 @@ object Problems {
         else -> null
     }
 
+    val cancelled = Problem("Not installed", "The install was cancelled, so nothing was changed. Tap Install if you want it after all.")
     val signature = Problem("Signature does not match",
         "The installed app is signed by someone else, so Android refuses the update. Uninstall it first; its data will be deleted.")
     val downgrade = Problem("A newer version is installed",

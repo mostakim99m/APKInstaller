@@ -94,7 +94,7 @@ class LogicTest {
         assertEquals("Signature does not match", Problems.explain(5, "INSTALL_FAILED_UPDATE_INCOMPATIBLE: x").title)
         assertEquals("A newer version is installed", Problems.explain(4, "INSTALL_FAILED_VERSION_DOWNGRADE").title)
         assertEquals("Not enough space", Problems.explain(6, null).title)
-        assertEquals("Installation cancelled", Problems.explain(3, "INSTALL_FAILED_ABORTED: User rejected permissions").title)
+        assertEquals("Not installed", Problems.explain(3, "INSTALL_FAILED_ABORTED: User rejected permissions").title)
         assertEquals("Not made for this processor", Problems.explain(7, "INSTALL_FAILED_NO_MATCHING_ABIS: res=-113").title)
         assertEquals("Could not install", Problems.explain(1, null).title)
         assertEquals("Signature does not match", Problems.explain(1, "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package]").title)
