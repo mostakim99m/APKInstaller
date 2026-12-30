@@ -37,7 +37,7 @@ class SettingsActivity : Page() {
     private fun fillPlay() {
         play.removeAllViews()
         val on = PlayStore.on(this)
-        play.addView(row("Install as Play Store", if (on) "On" else "Off", switchView(on)) { PlayStore.set(this, !on); refresh() })
+        play.addView(row("Install as Play Store", if (on) "On" else "Off", Toggle(this, on)) { PlayStore.set(this, !on); refresh() })
         if (!on) return
         play.addView(divider(dp(14)))
         val ready = Shell.ready()

@@ -1,6 +1,5 @@
 package com.apkinstaller.app
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
@@ -212,15 +211,22 @@ class InstallActivity : Page() {
 
     private fun chooseParts(b: Bundle) {
         val on = b.chosen.toMutableSet()
-        AlertDialog.Builder(this)
-            .setTitle("Parts to install")
-            .setMultiChoiceItems(b.parts.map { Splits.describe(it).ifEmpty { it.file } }.toTypedArray(),
-                b.parts.map { it.file in on }.toBooleanArray()) { _, i, yes ->
-                if (yes) on += b.parts[i].file else on -= b.parts[i].file
+        sheet { close ->
+            addView(sheetHead(null, "Parts to install", "The parts for this phone are already chosen."))
+            val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            for (p in b.parts) {
+                val t = Toggle(context, p.file in on)
+                list.addView(row(Splits.describe(p).ifEmpty { p.file }, null, t) {
+                    t.on = !t.on
+                    if (t.on) on += p.file else on -= p.file
+                })
             }
-            .setPositiveButton(android.R.string.ok) { _, _ -> b.chosen = on; show() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            val tall = minOf(dp(60) * b.parts.size, resources.displayMetrics.heightPixels / 2)
+            addView(android.widget.ScrollView(context).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, tall))
+            addView(mainButton("Done") { b.chosen = on; close(); show() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = dp(10); marginStart = dp(8); marginEnd = dp(8); bottomMargin = dp(4)
+            })
+        }
     }
 
     private fun note(s: String, color: Int) = body.addView(text(14f, col(color)).apply {

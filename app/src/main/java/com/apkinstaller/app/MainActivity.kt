@@ -1,6 +1,5 @@
 package com.apkinstaller.app
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.drawable.Drawable
@@ -267,24 +266,29 @@ class MainActivity : Page() {
 
     private fun appMenu(a: Phone.App) {
         val kind = if (a.bundle) "APKS" else "APK"
-        AlertDialog.Builder(this).setTitle(a.label)
-            .setItems(arrayOf("Open", "Save as $kind", "App info", "Uninstall")) { _, i ->
-                try {
-                    when (i) {
-                        0 -> packageManager.getLaunchIntentForPackage(a.pkg)?.let { startActivity(it) }
-                        1 -> {
-                            savingPkg = a.pkg
-                            val name = (a.label + "-" + a.version).replace(Regex("[\\\\/:*?\"<>|]"), "_") + "." + kind.lowercase()
-                            @Suppress("DEPRECATION")
-                            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                                .setType(if (a.bundle) "application/octet-stream" else "application/vnd.android.package-archive")
-                                .putExtra(Intent.EXTRA_TITLE, name), REQ_SAVE)
-                        }
-                        2 -> startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)))
-                        3 -> startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)))
-                    }
-                } catch (_: Exception) { Toast.makeText(this, "The phone did not allow this", Toast.LENGTH_SHORT).show() }
-            }.show()
+        val open = packageManager.getLaunchIntentForPackage(a.pkg)
+        sheet { close ->
+            fun item(icon: Int, name: String, danger: Boolean = false, run: () -> Unit) = addView(action(icon, name, danger) {
+                close()
+                try { run() } catch (_: Exception) { Toast.makeText(this@MainActivity, "The phone did not allow this", Toast.LENGTH_SHORT).show() }
+            })
+            addView(sheetHead(packageManager.getApplicationIcon(a.info), a.label, a.version + " · " + size(a.size)))
+            if (open != null) item(R.drawable.ic_open, "Open") { startActivity(open) }
+            item(R.drawable.ic_save, "Save as $kind") {
+                savingPkg = a.pkg
+                val name = (a.label + "-" + a.version).replace(Regex("[\\\\/:*?\"<>|]"), "_") + "." + kind.lowercase()
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(if (a.bundle) "application/octet-stream" else "application/vnd.android.package-archive")
+                    .putExtra(Intent.EXTRA_TITLE, name), REQ_SAVE)
+            }
+            item(R.drawable.ic_info, "App info") {
+                startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)))
+            }
+            item(R.drawable.ic_delete, "Uninstall", danger = true) {
+                startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)))
+            }
+        }
     }
 
     private var savingPkg: String? = null

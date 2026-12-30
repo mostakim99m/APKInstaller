@@ -9,7 +9,6 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import com.apkinstaller.app.Ui.bars
 import com.apkinstaller.app.Ui.col
@@ -129,13 +128,59 @@ abstract class Page : Activity() {
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { marginStart = start; marginEnd = dp(14) }
     }
 
-    protected fun switchView(on: Boolean) = Switch(this).apply {
-        isChecked = on
-        thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(col(R.color.accent), col(R.color.surface)))
-        trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(col(R.color.accent_container), col(R.color.outline)))
-        isClickable = false
+    /** A card that slides up from the bottom; [fill] adds the content and may close it. */
+    protected fun sheet(fill: LinearLayout.(close: () -> Unit) -> Unit) {
+        val dialog = android.app.Dialog(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.round(col(R.color.surface), dpf(28f))
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+        }
+        box.addView(View(this).apply { background = Ui.round(col(R.color.outline), dpf(2f)) },
+            LinearLayout.LayoutParams(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(8) })
+        box.fill { dialog.dismiss() }
+        val frame = LinearLayout(this).apply { setPadding(dp(12), 0, dp(12), dp(12)) }
+        frame.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        frame.setOnClickListener { dialog.dismiss() }
+        box.isClickable = true // a tap inside is not a tap beside it
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.setContentView(frame)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            setLayout(MATCH_PARENT, WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            setWindowAnimations(android.R.style.Animation_InputMethod)
+        }
+        dialog.show()
+    }
+
+    /** Icon, name and a line under it, at the top of a sheet. */
+    protected fun sheetHead(icon: android.graphics.drawable.Drawable?, title: String, note: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14), dp(10), dp(14), dp(14))
+        if (icon != null) addView(ImageView(context).apply { setImageDrawable(icon) },
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(16) })
+        val t = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        t.addView(text(19f, col(R.color.on_surface), true).apply { text = title })
+        t.addView(text(13f, col(R.color.muted)).apply { text = note; setPadding(0, dp(4), 0, 0) })
+        addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+    }
+
+    /** One action in a sheet: a round icon and its name. */
+    protected fun action(icon: Int, name: String, danger: Boolean = false, onClick: () -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        background = ripple(null, dpf(18f))
+        setOnClickListener { onClick() }
+        addView(ImageView(context).apply {
+            setImageResource(icon)
+            imageTintList = ColorStateList.valueOf(col(if (danger) R.color.bad else R.color.accent))
+            background = Ui.round(col(R.color.chip), dpf(20f))
+            scaleType = ImageView.ScaleType.CENTER
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(16) })
+        addView(text(16f, col(if (danger) R.color.bad else R.color.on_surface), true).apply { text = name })
     }
 
     /** A main button in the soft colour, so it does not glare in the dark theme. */
