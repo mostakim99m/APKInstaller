@@ -13,7 +13,7 @@ Install APK, XAPK, APKM and APKS files in one tap — the right parts for your p
 - Warns before you start if the signature does not match or a newer version is already installed.
 - Optional **Install as Play Store** (off by default): Android lists the Play Store as the installer. No root needed; see below.
 - Errors in plain words, with what to do about them.
-- **Files** lists every installable file on the phone, with a filter for each type.
+- **Files** lists every installable file on the phone, with search and a filter for each type.
 - **My apps** saves an installed app as an APK or APKS, or uninstalls it.
 - **History** of the last 100 installs.
 - Follows your wallpaper colours (Android 12+) and light/dark theme.

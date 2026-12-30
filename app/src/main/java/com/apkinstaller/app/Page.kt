@@ -128,34 +128,27 @@ abstract class Page : Activity() {
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { marginStart = start; marginEnd = dp(14) }
     }
 
-    /** A card that slides up from the bottom; [fill] adds the content and may close it. */
-    protected fun sheet(fill: LinearLayout.(close: () -> Unit) -> Unit) {
+    /** A card in the middle of the screen; [fill] adds the content and may close it. */
+    protected fun popup(fill: LinearLayout.(close: () -> Unit) -> Unit) {
         val dialog = android.app.Dialog(this)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.round(col(R.color.surface), dpf(28f))
             setPadding(dp(10), dp(12), dp(10), dp(12))
         }
-        box.addView(View(this).apply { background = Ui.round(col(R.color.outline), dpf(2f)) },
-            LinearLayout.LayoutParams(dp(36), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(8) })
         box.fill { dialog.dismiss() }
-        val frame = LinearLayout(this).apply { setPadding(dp(12), 0, dp(12), dp(12)) }
-        frame.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        frame.setOnClickListener { dialog.dismiss() }
-        box.isClickable = true // a tap inside is not a tap beside it
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-        dialog.setContentView(frame)
+        dialog.setContentView(box)
         dialog.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            setLayout(MATCH_PARENT, WRAP_CONTENT)
-            setGravity(Gravity.BOTTOM)
-            setWindowAnimations(android.R.style.Animation_InputMethod)
+            setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt().coerceAtMost(dp(400)), WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
         }
         dialog.show()
     }
 
-    /** Icon, name and a line under it, at the top of a sheet. */
-    protected fun sheetHead(icon: android.graphics.drawable.Drawable?, title: String, note: String) = LinearLayout(this).apply {
+    /** Icon, name and a line under it, at the top of a popup. */
+    protected fun popupHead(icon: android.graphics.drawable.Drawable?, title: String, note: String) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(14), dp(10), dp(14), dp(14))
@@ -167,7 +160,16 @@ abstract class Page : Activity() {
         addView(t, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
     }
 
-    /** One action in a sheet: a round icon and its name. */
+    /** Asks before something that can not be undone. */
+    protected fun confirm(title: String, note: String, yes: String, run: () -> Unit) = popup { close ->
+        addView(popupHead(null, title, note))
+        val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(4), dp(10), dp(6)) }
+        line.addView(plainButton("Cancel") { close() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        line.addView(pill(yes, col(R.color.chip), col(R.color.bad)) { close(); run() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(line, cardParams())
+    }
+
+    /** One action in a popup: a round icon and its name. */
     protected fun action(icon: Int, name: String, danger: Boolean = false, onClick: () -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL

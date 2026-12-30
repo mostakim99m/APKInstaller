@@ -97,6 +97,12 @@ class MainActivity : Page() {
             val b = bars(insets)
             root.setPadding(dp(20) + b[2], b[0] + dp(20), dp(20) + b[3], 0)
             nav.setPadding(b[2], 0, b[3], b[1])
+            // while typing, the tabs make room and the list ends above the keyboard
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
+                nav.visibility = if (keyboard > b[1]) View.GONE else View.VISIBLE
+                all.setPadding(0, 0, 0, if (keyboard > b[1]) keyboard else 0)
+            }
             insets
         }
         setContentView(all)
@@ -139,9 +145,11 @@ class MainActivity : Page() {
         top.removeAllViews()
         when (tab) {
             0 -> filesTop()
-            1 -> searchBox()
+            1 -> searchBox("Search apps")
             else -> if (History.all(this).isNotEmpty()) top.addView(link("Clear history") {
-                History.clear(this); refresh()
+                confirm("Clear history?", "The list of installs is deleted. Your apps and files stay as they are.", "Clear") {
+                    History.clear(this); refresh()
+                }
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
         fill()
@@ -165,6 +173,7 @@ class MainActivity : Page() {
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         if (!Phone.canInstall(this)) setup("Allow installing apps", "Android asks for this once") { Phone.askInstall(this) }
         if (!Phone.canReadFiles(this)) { setup("Find files by itself", "Needs all files access; also for game data (OBB)") { Phone.askFiles(this) }; return }
+        searchBox("Search files")
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         FILTERS.forEachIndexed { i, f ->
             val on = i == filter
@@ -197,9 +206,9 @@ class MainActivity : Page() {
         setOnClickListener { onClick() }
     }
 
-    private fun searchBox() {
+    private fun searchBox(name: String) {
         top.addView(EditText(this).apply {
-            hint = "Search apps"
+            hint = name
             isSingleLine = true
             textSize = 16f
             setTextColor(col(R.color.on_surface))
@@ -222,10 +231,11 @@ class MainActivity : Page() {
         var none = ""
         val items: List<Item> = when (tab) {
             0 -> {
-                val l = files?.filter { filter == 0 || it.extension.equals(FILTERS[filter], true) }
+                val l = files?.filter { (filter == 0 || it.extension.equals(FILTERS[filter], true)) && it.name.contains(search, true) }
                 none = when {
                     !Phone.canReadFiles(this) -> "Choose an APK, XAPK, APKM or APKS file,\nor open one from your file manager."
                     l == null -> "Looking for files…"
+                    search.isNotEmpty() -> "No file matches."
                     else -> "No files here yet."
                 }
                 l.orEmpty().map { f ->
@@ -267,12 +277,12 @@ class MainActivity : Page() {
     private fun appMenu(a: Phone.App) {
         val kind = if (a.bundle) "APKS" else "APK"
         val open = packageManager.getLaunchIntentForPackage(a.pkg)
-        sheet { close ->
+        popup { close ->
             fun item(icon: Int, name: String, danger: Boolean = false, run: () -> Unit) = addView(action(icon, name, danger) {
                 close()
                 try { run() } catch (_: Exception) { Toast.makeText(this@MainActivity, "The phone did not allow this", Toast.LENGTH_SHORT).show() }
             })
-            addView(sheetHead(packageManager.getApplicationIcon(a.info), a.label, a.version + " · " + size(a.size)))
+            addView(popupHead(packageManager.getApplicationIcon(a.info), a.label, a.version + " · " + size(a.size)))
             if (open != null) item(R.drawable.ic_open, "Open") { startActivity(open) }
             item(R.drawable.ic_save, "Save as $kind") {
                 savingPkg = a.pkg

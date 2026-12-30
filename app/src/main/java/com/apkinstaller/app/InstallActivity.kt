@@ -253,8 +253,8 @@ class InstallActivity : Page() {
 
     private fun chooseParts(b: Bundle) {
         val on = b.chosen.toMutableSet()
-        sheet { close ->
-            addView(sheetHead(null, "Parts to install", "The parts for this phone are already chosen."))
+        popup { close ->
+            addView(popupHead(null, "Parts to install", "The parts for this phone are already chosen."))
             val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             for (p in b.parts) {
                 val t = Toggle(context, p.file in on)
