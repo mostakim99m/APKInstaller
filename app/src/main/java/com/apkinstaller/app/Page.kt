@@ -38,7 +38,9 @@ abstract class Page : Activity() {
         val padH = dp(20)
         scroll.setOnApplyWindowInsetsListener { _, insets ->
             val b = bars(insets)
-            page.setPadding(padH + b[2], b[0] + dp(20), padH + b[3], b[1] + dp(24))
+            // the page scrolls between the system bars, never behind their icons
+            scroll.setPadding(0, b[0], 0, b[1])
+            page.setPadding(padH + b[2], dp(20), padH + b[3], dp(24))
             insets
         }
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
