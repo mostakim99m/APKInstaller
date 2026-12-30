@@ -1,7 +1,7 @@
 package com.apkinstaller.app
 
 import android.content.Intent
-import android.content.res.ColorStateList
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.view.Gravity
@@ -11,11 +11,10 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import com.apkinstaller.app.Ui.col
 import com.apkinstaller.app.Ui.dp
-import com.apkinstaller.app.Ui.dpf
 import com.apkinstaller.app.Ui.text
 import kotlin.concurrent.thread
 
@@ -25,8 +24,14 @@ class InstallActivity : Page() {
     private lateinit var body: LinearLayout
     private var bundle: Bundle? = null
     private var error: String? = null
-    private var bar: ProgressBar? = null
-    private var barText: android.widget.TextView? = null
+    private var ring: Ring? = null
+    private var stageOf: Any? = null
+    private lateinit var nameText: TextView
+    private lateinit var stepText: TextView
+    private lateinit var helpText: TextView
+    private lateinit var stageEnd: LinearLayout
+    /** Where notes and buttons go: the details, or the space under the ring. */
+    private lateinit var into: LinearLayout
     private var visible = false
     private var loading = 0
 
@@ -95,29 +100,66 @@ class InstallActivity : Page() {
         if (mine && Installer.busy) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        if (mine && s is Installer.State.Copying && bar != null) return moveBar(s)
-        bar = null
-        body.removeAllViews()
         when {
-            error != null -> message(R.drawable.ic_close, "Can not open this file", error!!)
-            b == null -> waiting("Reading the file…")
-            !mine || s === Installer.State.Idle -> details(b)
-            s is Installer.State.Copying -> {
-                head(b)
-                progress()
-                moveBar(s)
+            error != null -> stage(this, getDrawable(R.drawable.ic_files), "Can not open this file", Ring.Mode.FAILED, null, error!!) {
+                into.addView(plainButton("Close") { finish() }, button())
             }
-            s === Installer.State.Finishing -> { head(b); waiting("Android is checking the app…") }
+            b == null -> stage(this, getDrawable(R.drawable.ic_files), "Reading the file…", Ring.Mode.WAIT, null, null) { }
+            !mine || s === Installer.State.Idle -> {
+                ring = null
+                body.removeAllViews()
+                into = body
+                details(b)
+            }
+            s is Installer.State.Copying -> {
+                val part = if (s.total <= 0) 0f else s.done.toFloat() / s.total
+                stage(b, b.icon, b.label, Ring.Mode.PROGRESS, (if (s.obb) "Copying game data" else "Preparing") + "  ${(part * 100).toInt()}%",
+                    "Keep this screen open until it is finished.", part) { }
+            }
+            s === Installer.State.Finishing -> stage(b, b.icon, b.label, Ring.Mode.WAIT, "Checking and installing", null) { }
             s === Installer.State.Confirm -> {
-                head(b)
-                waiting(if (Installer.confirmShown) "Waiting for Android…" else "Android asks if you want to install it.")
-                body.addView(mainButton("Show the question") { ask() }, button())
-                body.addView(plainButton("Cancel") { Installer.cancel(this) }, button())
+                stage(b, b.icon, b.label, Ring.Mode.WAIT, if (Installer.confirmShown) "Waiting for Android" else "Android asks you first", null) {
+                    into.addView(mainButton("Show the question") { ask() }, button())
+                    into.addView(plainButton("Cancel") { Installer.cancel(this) }, button())
+                }
                 if (!Installer.confirmShown && visible) ask()
             }
             s === Installer.State.Done -> done(b)
             s is Installer.State.Failed -> failed(b, s)
         }
+    }
+
+    /**
+     * The ring with the app's icon, the name, the step it is at and what to know or do.
+     * The ring stays the same view from step to step, so it moves on instead of starting again.
+     */
+    private fun stage(of: Any, icon: Drawable?, name: String, mode: Ring.Mode, step: String?, help: String?, part: Float = 0f, buttons: () -> Unit) {
+        if (ring == null || stageOf !== of) {
+            stageOf = of
+            body.removeAllViews()
+            if (of === this) icon?.mutate()?.setTint(col(R.color.muted))
+            ring = Ring(this, icon ?: getDrawable(android.R.drawable.sym_def_app_icon))
+            body.addView(ring, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(28) })
+            nameText = text(22f, col(R.color.on_surface), true).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(24), dp(8), 0) }
+            stepText = text(16f, col(R.color.accent), true).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(10), dp(8), 0) }
+            helpText = text(15f, col(R.color.muted)).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f); setPadding(dp(12), dp(10), dp(12), 0) }
+            for (t in listOf(nameText, stepText, helpText)) body.addView(t, cardParams())
+            stageEnd = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(16), 0, 0) }
+            body.addView(stageEnd, cardParams())
+        }
+        ring?.mode = mode
+        ring?.part = part
+        nameText.text = name
+        stepText.text = step
+        stepText.visibility = if (step == null) View.GONE else View.VISIBLE
+        stepText.setTextColor(col(when (mode) { Ring.Mode.DONE -> R.color.good; Ring.Mode.FAILED -> R.color.bad; else -> R.color.accent }))
+        // a screen reader says each new step, but not every percent
+        stepText.accessibilityLiveRegion = if (mode == Ring.Mode.PROGRESS) View.ACCESSIBILITY_LIVE_REGION_NONE else View.ACCESSIBILITY_LIVE_REGION_POLITE
+        helpText.text = help
+        helpText.visibility = if (help == null) View.GONE else View.VISIBLE
+        stageEnd.removeAllViews()
+        into = stageEnd
+        buttons()
     }
 
     private fun ask() {
@@ -229,76 +271,33 @@ class InstallActivity : Page() {
         }
     }
 
-    private fun note(s: String, color: Int) = body.addView(text(14f, col(color)).apply {
+    private fun note(s: String, color: Int) = into.addView(text(14f, col(color)).apply {
         text = s; setLineSpacing(0f, 1.15f); setPadding(dp(6), dp(16), dp(6), 0)
     })
 
-    private fun waiting(s: String) {
-        body.addView(ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(col(R.color.accent)) },
-            LinearLayout.LayoutParams(dp(40), dp(40)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(28) })
-        body.addView(text(15f, col(R.color.muted)).apply { text = s; gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(16)) },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-    }
-
-    private fun progress() {
-        val box = card()
-        barText = text(15f, col(R.color.on_surface)).also { box.addView(it) }
-        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1000
-            progressTintList = ColorStateList.valueOf(col(R.color.accent))
-        }.also { box.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, dp(20)).apply { topMargin = dp(10) }) }
-        body.addView(box, cardParams())
-        note("Keep this screen open until it is finished.", R.color.muted)
-    }
-
-    private fun moveBar(s: Installer.State.Copying) {
-        val part = if (s.total <= 0) 0.0 else s.done.toDouble() / s.total
-        bar?.progress = (part * 1000).toInt()
-        barText?.text = (if (s.obb) "Copying game data" else "Preparing the app") + "  ${(part * 100).toInt()}%"
-    }
-
-    private fun message(icon: Int, title: String, help: String, good: Boolean = false) {
-        val box = card().apply { gravity = Gravity.CENTER_HORIZONTAL }
-        box.addView(ImageView(this).apply {
-            setImageResource(icon)
-            imageTintList = ColorStateList.valueOf(col(if (good) R.color.good else R.color.bad))
-            background = Ui.round(col(R.color.chip), dpf(28f))
-            scaleType = ImageView.ScaleType.CENTER
-        }, LinearLayout.LayoutParams(dp(56), dp(56)))
-        box.addView(text(19f, col(R.color.on_surface), true).apply { text = title; gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0) })
-        box.addView(text(15f, col(R.color.muted)).apply {
-            text = help; gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f); setPadding(0, dp(8), 0, 0)
-        })
-        body.addView(box, cardParams())
-    }
-
-    private fun done(b: Bundle) {
-        head(b)
-        message(R.drawable.ic_check, "Installed", b.label + " " + b.info.versionName.orEmpty() + " is ready.", good = true)
+    private fun done(b: Bundle) = stage(b, b.icon, b.label, Ring.Mode.DONE, "Installed", "Version " + b.info.versionName.orEmpty().ifEmpty { "unknown" }) {
         when (Installer.marked) {
             true -> note("Android lists the Play Store as its installer.", R.color.good)
             false -> note("Android did not list the Play Store as its installer. On this phone that needs Shizuku.", R.color.warn)
             null -> { }
         }
         packageManager.getLaunchIntentForPackage(b.pkg)?.let { i ->
-            body.addView(mainButton("Open") { try { startActivity(i) } catch (_: Exception) { } }, button())
+            into.addView(mainButton("Open") { try { startActivity(i) } catch (_: Exception) { } }, button())
         }
-        body.addView(plainButton("Close") { finish() }, button())
+        into.addView(plainButton("Close") { finish() }, button())
     }
 
-    private fun failed(b: Bundle, s: Installer.State.Failed) {
-        head(b)
-        message(R.drawable.ic_close, s.problem.title, s.problem.help)
-        body.addView(mainButton("Try again") {
+    private fun failed(b: Bundle, s: Installer.State.Failed) = stage(b, b.icon, b.label, Ring.Mode.FAILED, s.problem.title, s.problem.help) {
+        into.addView(mainButton("Try again") {
             if (s.appInstalled) Installer.copyObb(this, b) else Installer.start(this, b)
         }, button())
         if (s.problem === Problems.signature || s.problem === Problems.downgrade) uninstallButton(b)
         if (s.appInstalled && !Phone.canReadFiles(this))
-            body.addView(plainButton("Allow all files access") { Phone.askFiles(this) }, button())
-        body.addView(plainButton("Close") { finish() }, button())
+            into.addView(plainButton("Allow all files access") { Phone.askFiles(this) }, button())
+        into.addView(plainButton("Close") { finish() }, button())
     }
 
-    private fun uninstallButton(b: Bundle) = body.addView(plainButton("Uninstall the installed app") {
+    private fun uninstallButton(b: Bundle) = into.addView(plainButton("Uninstall the installed app") {
         startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + b.pkg)))
         // the details are read again when the person comes back
         reload = true
