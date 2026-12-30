@@ -10,11 +10,11 @@ Install APK, XAPK, APKM and APKS files in one tap — the right parts for your p
 - Picks the parts of a split app that fit your phone (processor, screen and languages); tap **Parts for this phone** to choose them yourself.
 - Copies the game data (OBB) of an XAPK to the right folder.
 - Shows the details before installing: version, size, free space, sensitive permissions, and whether it fits this phone.
-- Warns before you start if the signature does not match or a newer version is already installed.
+- Warns before you start if the signature does not match, a newer version is installed, or another app is in the way, and names that app.
 - Optional **Install as Play Store** (off by default): Android lists the Play Store as the installer. No root needed; see below.
 - Errors in plain words, with what to do about them.
 - **Files** lists every installable file on the phone, with search and a filter for each type.
-- **My apps** saves an installed app as an APK or APKS, or uninstalls it.
+- **My apps** saves an installed app as an APK or APKS, uninstalls it, or shows its details: where it came from, permissions, signature and more.
 - **History** of the last 100 installs.
 - Follows your wallpaper colours (Android 12+) and light/dark theme.
 - No internet permission — nothing leaves the phone.

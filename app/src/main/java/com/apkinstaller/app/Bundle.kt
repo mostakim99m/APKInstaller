@@ -126,28 +126,52 @@ class Bundle private constructor(
             val type = if (baseEntry == null) "APK" else name.substringAfterLast('.', "").uppercase()
                 .takeIf { it in listOf("XAPK", "APKM", "APKS") } ?: "Bundle"
             return Bundle(name, type, size, zip, base, parts, choice.files, obb, info, label, icon, installed,
-                check(info, installed, choice.missingAbi))
+                check(pm, info, installed, choice.missingAbi))
         }
 
         @Suppress("DEPRECATION")
         fun signingFlag() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
 
         private fun archive(pm: PackageManager, f: File): PackageInfo? =
-            pm.getPackageArchiveInfo(f.path, PackageManager.GET_PERMISSIONS or signingFlag())
+            pm.getPackageArchiveInfo(f.path, PackageManager.GET_PERMISSIONS or PackageManager.GET_PROVIDERS or signingFlag())
                 ?: pm.getPackageArchiveInfo(f.path, PackageManager.GET_PERMISSIONS)
 
-        private fun check(new: PackageInfo, old: PackageInfo?, missingAbi: Boolean): Problem? {
+        private fun check(pm: PackageManager, new: PackageInfo, old: PackageInfo?, missingAbi: Boolean): Problem? {
             val app = new.applicationInfo
             if (app != null && app.minSdkVersion > Build.VERSION.SDK_INT)
                 return Problem("Android is too old", "This app needs Android API ${app.minSdkVersion}; this phone has API ${Build.VERSION.SDK_INT}.")
             if (missingAbi) return Problems.cpu
             val oldest = when { Build.VERSION.SDK_INT >= 35 -> 24; Build.VERSION.SDK_INT == 34 -> 23; else -> 0 }
+            clash(pm, new)?.let { return Problems.clash(it) }
             if (old == null) return if (app != null && app.targetSdkVersion < oldest) Problems.tooOld else null
             val a = signers(new)
             val b = signers(old)
             if (a.isNotEmpty() && b.isNotEmpty() && a.none { it in b }) return Problems.signature
             if (code(new) < code(old)) return Problems.downgrade
             return null
+        }
+
+        /** The installed app that already owns one of this app's internal names; Android would refuse the install. */
+        private fun clash(pm: PackageManager, new: PackageInfo): String? {
+            for (name in new.providers.orEmpty().flatMap { it.authority.orEmpty().split(';') }) {
+                val owner = (if (name.isEmpty()) null else pm.resolveContentProvider(name, PackageManager.MATCH_DISABLED_COMPONENTS))?.packageName
+                if (owner != null && owner != new.packageName) return owner
+            }
+            for (perm in new.permissions.orEmpty()) {
+                val owner = try { pm.getPermissionInfo(perm.name, 0).packageName } catch (_: Exception) { null }
+                if (owner == null || owner == new.packageName || owner == "android") continue
+                // apps with the same key may share a permission
+                val theirs = try { signers(pm.getPackageInfo(owner, signingFlag())) } catch (_: Exception) { continue }
+                if (signers(new).none { it in theirs }) return owner
+            }
+            return null
+        }
+
+        /** SHA-256 of the app's current key, the way keytool and apksigner show it. */
+        @Suppress("DEPRECATION")
+        fun fingerprint(p: PackageInfo): String? {
+            val key = (if (Build.VERSION.SDK_INT >= 28) p.signingInfo?.apkContentsSigners else p.signatures)?.firstOrNull() ?: return null
+            return java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString(":") { "%02X".format(it) }
         }
 
         /** Every key the app was ever signed with, so a changed key is not taken for a stranger's. */
@@ -162,14 +186,16 @@ class Bundle private constructor(
         @Suppress("DEPRECATION")
         fun code(p: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
 
-        /** Permissions worth a second look, in plain words. */
-        fun sensitive(p: PackageInfo): List<String> {
-            val asked = p.requestedPermissions.orEmpty().map { it.substringAfterLast('.') }.toSet()
-            return listOf("SMS" to listOf("READ_SMS", "SEND_SMS", "RECEIVE_SMS"), "contacts" to listOf("READ_CONTACTS"),
+        val SENSITIVE = listOf("SMS" to listOf("READ_SMS", "SEND_SMS", "RECEIVE_SMS"), "contacts" to listOf("READ_CONTACTS"),
                 "call history" to listOf("READ_CALL_LOG"), "location" to listOf("ACCESS_FINE_LOCATION"),
                 "microphone" to listOf("RECORD_AUDIO"), "camera" to listOf("CAMERA"),
                 "all files" to listOf("MANAGE_EXTERNAL_STORAGE"), "drawing over other apps" to listOf("SYSTEM_ALERT_WINDOW"),
                 "installing other apps" to listOf("REQUEST_INSTALL_PACKAGES"))
+
+        /** Permissions worth a second look, in plain words. */
+        fun sensitive(p: PackageInfo): List<String> {
+            val asked = p.requestedPermissions.orEmpty().map { it.substringAfterLast('.') }.toSet()
+            return SENSITIVE
                 .filter { (_, names) -> names.any { it in asked } }.map { it.first }
         }
     }

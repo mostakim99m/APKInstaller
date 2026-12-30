@@ -1,7 +1,9 @@
 package com.apkinstaller.app
 
 import android.app.Activity
+import android.content.Intent
 import android.content.res.ColorStateList
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -10,6 +12,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.apkinstaller.app.Ui.bars
 import com.apkinstaller.app.Ui.col
 import com.apkinstaller.app.Ui.dp
@@ -216,4 +219,60 @@ abstract class Page : Activity() {
     }
 
     protected fun size(bytes: Long): String = android.text.format.Formatter.formatShortFileSize(this, bytes)
+
+    protected fun safely(run: () -> Unit) {
+        try { run() } catch (_: Exception) { Toast.makeText(this, "The phone did not allow this", Toast.LENGTH_SHORT).show() }
+    }
+
+    private var savingPkg: String? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        savingPkg = savedInstanceState?.getString("saving")
+    }
+
+    override fun onSaveInstanceState(out: android.os.Bundle) {
+        super.onSaveInstanceState(out)
+        out.putString("saving", savingPkg)
+    }
+
+    /** Asks where to save an installed app; the saving itself starts with the answer. */
+    protected fun askSave(a: Phone.App) {
+        savingPkg = a.pkg
+        val name = (a.label + "-" + a.version).replace(Regex("[\\\\/:*?\"<>|]"), "_") + "." + a.kind.lowercase()
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(if (a.bundle) "application/octet-stream" else "application/vnd.android.package-archive")
+            .putExtra(Intent.EXTRA_TITLE, name), REQ_SAVE)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SAVE && resultCode == RESULT_OK) data?.data?.let { uri -> savingPkg?.let { save(it, uri) } }
+    }
+
+    private fun save(pkg: String, uri: Uri) {
+        val app = applicationContext
+        Toast.makeText(app, "Saving…", Toast.LENGTH_SHORT).show()
+        kotlin.concurrent.thread(name = "save") {
+            val ok = try {
+                val a = Phone.app(app, pkg)!!
+                app.contentResolver.openOutputStream(uri, "w")!!.use { Phone.save(a, it) }
+                true
+            } catch (_: Exception) {
+                // never leave half a file behind
+                try { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) } catch (_: Exception) { }
+                false
+            }
+            android.os.Handler(app.mainLooper).post {
+                Toast.makeText(app, if (ok) "Saved" else "Could not save the app", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private companion object {
+        const val REQ_SAVE = 20
+    }
 }

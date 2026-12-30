@@ -222,7 +222,7 @@ class InstallActivity : Page() {
         line("Free space", size(free), if (free < b.spaceNeeded) R.color.bad else R.color.muted)
         body.addView(box, cardParams())
 
-        b.problem?.let { note(it.help, R.color.bad) }
+        b.problem?.let { note(help(it), R.color.bad) }
         val asks = Bundle.sensitive(b.info)
         if (asks.isNotEmpty()) note("Asks for: " + asks.joinToString(", "), R.color.warn)
         if (b.obb.isNotEmpty() && !Phone.canReadFiles(this)) {
@@ -242,6 +242,7 @@ class InstallActivity : Page() {
             }) { Installer.start(this, b) }, button().apply { topMargin = dp(20) })
         }
         if (b.problem === Problems.signature || b.problem === Problems.downgrade) uninstallButton(b)
+        ownerButton(b.problem)
     }
 
     private fun summary(b: Bundle): String {
@@ -287,14 +288,29 @@ class InstallActivity : Page() {
         into.addView(plainButton("Close") { finish() }, button())
     }
 
-    private fun failed(b: Bundle, s: Installer.State.Failed) = stage(b, b.icon, b.label, Ring.Mode.FAILED, s.problem.title, s.problem.help) {
+    private fun failed(b: Bundle, s: Installer.State.Failed) = stage(b, b.icon, b.label, Ring.Mode.FAILED, s.problem.title, help(s.problem)) {
         into.addView(mainButton("Try again") {
             if (s.appInstalled) Installer.copyObb(this, b) else Installer.start(this, b)
         }, button())
         if (s.problem === Problems.signature || s.problem === Problems.downgrade) uninstallButton(b)
+        ownerButton(s.problem)
         if (s.appInstalled && !Phone.canReadFiles(this))
             into.addView(plainButton("Allow all files access") { Phone.askFiles(this) }, button())
         into.addView(plainButton("Close") { finish() }, button())
+    }
+
+    /** The app in the way: its name, and its package because clones often share a name. */
+    private fun help(p: Problem): String {
+        val pkg = p.owner ?: return p.help
+        return "In the way: " + (Phone.app(this, pkg)?.let { it.label + " (" + pkg + ")" } ?: pkg) + "\n\n" + p.help
+    }
+
+    private fun ownerButton(p: Problem?) {
+        val a = p?.owner?.let { Phone.app(this, it) } ?: return
+        into.addView(plainButton("See " + a.label) {
+            startActivity(Intent(this, AppActivity::class.java).putExtra(AppActivity.PKG, a.pkg))
+            reload = true
+        }, button())
     }
 
     private fun uninstallButton(b: Bundle) = into.addView(plainButton("Uninstall the installed app") {

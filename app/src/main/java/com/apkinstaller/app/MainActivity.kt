@@ -59,7 +59,6 @@ class MainActivity : Page() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         tab = savedInstanceState?.getInt("tab") ?: 0
-        savedInstanceState?.getString("saving")?.let { savingPkg = it }
         edgeToEdge(!isNight())
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -112,7 +111,6 @@ class MainActivity : Page() {
     override fun onSaveInstanceState(out: android.os.Bundle) {
         super.onSaveInstanceState(out)
         out.putInt("tab", tab)
-        out.putString("saving", savingPkg)
     }
 
     override fun onDestroy() {
@@ -165,22 +163,20 @@ class MainActivity : Page() {
     }
 
     private fun filesTop() {
-        top.addView(mainButton("Choose file") {
-            try {
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_OPEN)
-            } catch (_: Exception) { Toast.makeText(this, "This phone has no file picker", Toast.LENGTH_SHORT).show() }
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        val all = Phone.canReadFiles(this)
+        // the list finds the files by itself, so the picker is then only a small button beside the search
+        if (all) searchBox("Search files", iconButton(R.drawable.ic_folder, col(R.color.on_accent_container), "Choose file") { pick() }.apply {
+            background = ripple(Ui.round(col(R.color.accent_container), dpf(18f)), dpf(18f))
+        }) else top.addView(mainButton("Choose file") { pick() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         if (!Phone.canInstall(this)) setup("Allow installing apps", "Android asks for this once") { Phone.askInstall(this) }
-        if (!Phone.canReadFiles(this)) { setup("Find files by itself", "Needs all files access; also for game data (OBB)") { Phone.askFiles(this) }; return }
-        searchBox("Search files")
+        if (!all) { setup("Find files by itself", "Needs all files access; also for game data (OBB)") { Phone.askFiles(this) }; return }
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         FILTERS.forEachIndexed { i, f ->
             val on = i == filter
             chips.addView(text(14f, col(if (on) R.color.on_accent_container else R.color.on_surface), true).apply {
                 text = f
                 gravity = Gravity.CENTER
-                minHeight = dp(40)
+                minHeight = dp(36)
                 setPadding(dp(11), 0, dp(11), 0)
                 background = ripple(Ui.round(col(if (on) R.color.accent_container else R.color.surface), dpf(14f)), dpf(14f))
                 isSelected = on
@@ -188,7 +184,14 @@ class MainActivity : Page() {
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
         }
         top.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+    }
+
+    private fun pick() {
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQ_OPEN)
+        } catch (_: Exception) { Toast.makeText(this, "This phone has no file picker", Toast.LENGTH_SHORT).show() }
     }
 
     private fun setup(name: String, note: String, onClick: () -> Unit) {
@@ -206,8 +209,9 @@ class MainActivity : Page() {
         setOnClickListener { onClick() }
     }
 
-    private fun searchBox(name: String) {
-        top.addView(EditText(this).apply {
+    private fun searchBox(name: String, beside: View? = null) {
+        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        line.addView(EditText(this).apply {
             hint = name
             isSingleLine = true
             textSize = 16f
@@ -221,7 +225,9 @@ class MainActivity : Page() {
                 override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) { }
                 override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) { }
             })
-        }, LinearLayout.LayoutParams(MATCH_PARENT, dp(52)).apply { topMargin = dp(10) })
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        if (beside != null) line.addView(beside, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+        top.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
     }
 
     private fun ago(t: Long) = DateUtils.getRelativeTimeSpanString(t, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
@@ -275,33 +281,19 @@ class MainActivity : Page() {
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
 
     private fun appMenu(a: Phone.App) {
-        val kind = if (a.bundle) "APKS" else "APK"
         val open = packageManager.getLaunchIntentForPackage(a.pkg)
         popup { close ->
-            fun item(icon: Int, name: String, danger: Boolean = false, run: () -> Unit) = addView(action(icon, name, danger) {
-                close()
-                try { run() } catch (_: Exception) { Toast.makeText(this@MainActivity, "The phone did not allow this", Toast.LENGTH_SHORT).show() }
-            })
+            fun item(icon: Int, name: String, danger: Boolean = false, run: () -> Unit) =
+                addView(action(icon, name, danger) { close(); safely(run) })
             addView(popupHead(packageManager.getApplicationIcon(a.info), a.label, a.version + " · " + size(a.size)))
             if (open != null) item(R.drawable.ic_open, "Open") { startActivity(open) }
-            item(R.drawable.ic_save, "Save as $kind") {
-                savingPkg = a.pkg
-                val name = (a.label + "-" + a.version).replace(Regex("[\\\\/:*?\"<>|]"), "_") + "." + kind.lowercase()
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType(if (a.bundle) "application/octet-stream" else "application/vnd.android.package-archive")
-                    .putExtra(Intent.EXTRA_TITLE, name), REQ_SAVE)
-            }
-            item(R.drawable.ic_info, "App info") {
-                startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)))
-            }
+            item(R.drawable.ic_info, "App info") { startActivity(Intent(this@MainActivity, AppActivity::class.java).putExtra(AppActivity.PKG, a.pkg)) }
+            item(R.drawable.ic_save, "Save as " + a.kind) { askSave(a) }
             item(R.drawable.ic_delete, "Uninstall", danger = true) {
                 startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)))
             }
         }
     }
-
-    private var savingPkg: String? = null
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -310,26 +302,6 @@ class MainActivity : Page() {
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         if (requestCode == REQ_OPEN) install(uri)
-        if (requestCode == REQ_SAVE) savingPkg?.let { save(it, uri) }
-    }
-
-    private fun save(pkg: String, uri: Uri) {
-        val app = applicationContext
-        Toast.makeText(app, "Saving…", Toast.LENGTH_SHORT).show()
-        kotlin.concurrent.thread(name = "save") {
-            val ok = try {
-                val a = Phone.apps(app).first { it.pkg == pkg }
-                app.contentResolver.openOutputStream(uri, "w")!!.use { Phone.save(a, it) }
-                true
-            } catch (_: Exception) {
-                // never leave half a file behind
-                try { android.provider.DocumentsContract.deleteDocument(app.contentResolver, uri) } catch (_: Exception) { }
-                false
-            }
-            android.os.Handler(app.mainLooper).post {
-                Toast.makeText(app, if (ok) "Saved" else "Could not save the app", Toast.LENGTH_LONG).show()
-            }
-        }
     }
 
     private inner class Rows : BaseAdapter() {
@@ -408,7 +380,6 @@ class MainActivity : Page() {
 
     private companion object {
         const val REQ_OPEN = 1
-        const val REQ_SAVE = 2
         val FILTERS = listOf("All", "APK", "XAPK", "APKM", "APKS")
     }
 }

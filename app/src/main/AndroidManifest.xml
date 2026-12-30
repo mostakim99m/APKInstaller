@@ -33,6 +33,10 @@
             android:name=".SettingsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".AppActivity"
+            android:exported="false" />
+
         <!-- Opens files from a file manager, browser or the share menu. One instance, in the app's own task:
              the recent apps list shows the app once, and two files never share the unpacked copy. -->
         <activity

@@ -99,5 +99,10 @@ class LogicTest {
         assertEquals("Could not install", Problems.explain(1, null).title)
         assertEquals("Signature does not match", Problems.explain(1, "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package]").title)
         assertEquals("A newer version is installed", Problems.explain(1, Problems.oldCode(-25)).title)
+        assertEquals("com.other.app", Problems.explain(5, "INSTALL_FAILED_CONFLICTING_PROVIDER: Can't install because provider name " +
+            "com.x.files (in package com.x) is already used by com.other.app").owner)
+        assertEquals("org.z_1.app", Problems.explain(1, "INSTALL_FAILED_DUPLICATE_PERMISSION: Package com.x attempting to redeclare " +
+            "permission com.x.P already owned by org.z_1.app").owner)
+        assertNull(Problems.explain(1, "INSTALL_FAILED_CONFLICTING_PROVIDER").owner)
     }
 }

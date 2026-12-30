@@ -1,7 +1,9 @@
 package com.apkinstaller.app
 
 /** Android's install errors in plain words: what happened, and what to do about it. */
-class Problem(val title: String, val help: String)
+class Problem(val title: String, val help: String,
+              /** Package of the installed app that is in the way, when Android names it. */
+              val owner: String? = null)
 
 object Problems {
     // PackageInstaller.STATUS_* values
@@ -31,8 +33,7 @@ object Problems {
             has("TEST_ONLY") -> Problem("This is a test build", "Android installs test-only apps through ADB only.")
             has("NO_CERTIFICATES", "PARSE_FAILED", "INVALID_APK", "BAD_MANIFEST") || status == INVALID ->
                 Problem("The file is damaged", "Download it again and check that the download finished.")
-            has("CONFLICTING_PROVIDER", "DUPLICATE_PERMISSION") -> Problem("It clashes with another app",
-                "An app with the same internal names is installed, often another version of this app. Uninstall that one first.")
+            has("CONFLICTING_PROVIDER", "DUPLICATE_PERMISSION") -> clash(owner(message.orEmpty()))
             status == ABORTED -> Problem("Installation cancelled", "Nothing was changed.")
             status == BLOCKED -> Problem("The phone blocked it",
                 "Play Protect, a work profile or the phone maker's own check stopped this app.")
@@ -42,6 +43,14 @@ object Problems {
             else -> Problem("Could not install", message?.takeIf { it.isNotBlank() } ?: "Android gave no reason. Try again.")
         }
     }
+
+    /** "... provider name x (in package y) is already used by z", "... permission x already owned by z". */
+    fun owner(message: String): String? =
+        Regex("already (?:used|owned) by ([A-Za-z][\\w.]*\\w)").find(message)?.groupValues?.get(1)
+
+    fun clash(owner: String?) = Problem("It clashes with another app",
+        "Both apps use the same internal name, and Android allows each name only once. That is often a clone, a mod or another " +
+            "version of the same app. Only one of the two can be installed.", owner)
 
     /** The number Android's install screen gives back, as the name the rest of the app knows. */
     fun oldCode(n: Int): String? = when (n) {

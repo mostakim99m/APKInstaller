@@ -51,6 +51,7 @@ object Phone {
         val apks: List<File> get() = (listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()).map { File(it) }
         val size = apks.sumOf { it.length() }
         val bundle get() = info.splitSourceDirs?.isNotEmpty() == true
+        val kind get() = if (bundle) "APKS" else "APK"
     }
 
     /** The apps the person installed. Slow. */
@@ -63,6 +64,29 @@ object Phone {
             else App(a, a.loadLabel(pm).toString(), p.versionName.orEmpty(), p.lastUpdateTime)
         }.sortedBy { it.label.lowercase() }
     }
+
+    fun app(c: Context, pkg: String): App? = try {
+        val p = c.packageManager.getPackageInfo(pkg, 0)
+        p.applicationInfo?.let { App(it, it.loadLabel(c.packageManager).toString(), p.versionName.orEmpty(), p.lastUpdateTime) }
+    } catch (_: Exception) { null }
+
+    /** Who installed the app, by name. */
+    fun source(c: Context, pkg: String): String {
+        val pm = c.packageManager
+        val from = try {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= 30) pm.getInstallSourceInfo(pkg).installingPackageName else pm.getInstallerPackageName(pkg)
+        } catch (_: Exception) { null }
+        return when {
+            from == null -> "Unknown"
+            from == PlayStore.PACKAGE -> "Play Store"
+            from.endsWith(".packageinstaller") -> "A file"
+            else -> try { pm.getApplicationLabel(pm.getApplicationInfo(from, 0)).toString() } catch (_: Exception) { from }
+        }
+    }
+
+    val ANDROID = mapOf(21 to "5.0", 22 to "5.1", 23 to "6", 24 to "7.0", 25 to "7.1", 26 to "8.0", 27 to "8.1", 28 to "9", 29 to "10",
+        30 to "11", 31 to "12", 32 to "12L", 33 to "13", 34 to "14", 35 to "15", 36 to "16")
 
     /** Saves an installed app: one APK as it is, an app in parts as an APKS that this app can open. */
     fun save(app: App, out: OutputStream) {
