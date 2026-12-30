@@ -121,7 +121,8 @@ class MainActivity : Page() {
         background = ripple(null, dpf(20f))
         contentDescription = name
         addView(ImageView(context).apply { setImageResource(icon); scaleType = ImageView.ScaleType.CENTER }, LinearLayout.LayoutParams(dp(56), dp(30)))
-        addView(text(12f, col(R.color.muted), true).apply { text = name; setPadding(0, dp(5), 0, 0) })
+        addView(text(12f, col(R.color.muted), true).apply { text = name; gravity = Gravity.CENTER; setPadding(0, dp(5), 0, 0) },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         setOnClickListener { onClick() }
     }
 
@@ -172,11 +173,11 @@ class MainActivity : Page() {
                 text = f
                 gravity = Gravity.CENTER
                 minHeight = dp(40)
-                setPadding(dp(16), 0, dp(16), 0)
+                setPadding(dp(11), 0, dp(11), 0)
                 background = ripple(Ui.round(col(if (on) R.color.accent_container else R.color.surface), dpf(14f)), dpf(14f))
                 isSelected = on
                 setOnClickListener { filter = i; refresh() }
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(8) })
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
         }
         top.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
