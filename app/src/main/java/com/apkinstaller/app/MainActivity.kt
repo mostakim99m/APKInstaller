@@ -144,7 +144,7 @@ class MainActivity : Page() {
         top.removeAllViews()
         when (tab) {
             0 -> filesTop()
-            1 -> searchBox("Search apps")
+            1 -> searchBox("Search apps", sortButton())
             else -> if (History.all(this).isNotEmpty()) top.addView(link("Clear history") {
                 confirm("Clear history?", "The list of installs is deleted. Your apps and files stay as they are.", "Clear") {
                     History.clear(this); refresh()
@@ -166,9 +166,7 @@ class MainActivity : Page() {
     private fun filesTop() {
         val all = Phone.canReadFiles(this)
         // the list finds the files by itself, so the picker is then only a small button beside the search
-        if (all) searchBox("Search files", iconButton(R.drawable.ic_sort, col(R.color.on_surface), "Sort") { sortMenu() }.apply {
-            background = ripple(Ui.round(col(R.color.surface), dpf(18f)), dpf(18f))
-        }, iconButton(R.drawable.ic_folder, col(R.color.on_accent_container), "Choose file") { pick() }.apply {
+        if (all) searchBox("Search files", sortButton(), iconButton(R.drawable.ic_folder, col(R.color.on_accent_container), "Choose file") { pick() }.apply {
             background = ripple(Ui.round(col(R.color.accent_container), dpf(18f)), dpf(18f))
         }) else top.addView(mainButton("Choose file") { pick() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         if (!Phone.canInstall(this)) setup("Allow installing apps", "Android asks for this once") { Phone.askInstall(this) }
@@ -176,17 +174,16 @@ class MainActivity : Page() {
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         chipViews.clear()
         FILTERS.forEachIndexed { i, f ->
-            val on = i == filter
-            chips.addView(text(14f, col(if (on) R.color.on_accent_container else R.color.on_surface), true).apply {
+            chips.addView(text(14f, col(R.color.on_surface), true).apply {
                 text = f
                 gravity = Gravity.CENTER
                 minHeight = dp(36)
                 setPadding(dp(11), 0, dp(11), 0)
-                background = ripple(Ui.round(col(if (on) R.color.accent_container else R.color.surface), dpf(14f)), dpf(14f))
-                isSelected = on
-                setOnClickListener { filter = i; refresh() }
+                // only the list changes: rebuilding the buttons scrolled them back to the start
+                setOnClickListener { filter = i; paintChips(); fill() }
             }.also { chipViews.add(it) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
         }
+        paintChips()
         countChips()
         top.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
@@ -216,24 +213,39 @@ class MainActivity : Page() {
 
     private val chipViews = ArrayList<TextView>()
 
-    /** How many files of each type there are, on the filter buttons ("APK 12"). */
+    private fun paintChips() = chipViews.forEachIndexed { i, v ->
+        val on = i == filter
+        v.isSelected = on
+        v.setTextColor(col(if (on) R.color.on_accent_container else R.color.on_surface))
+        v.background = ripple(Ui.round(col(if (on) R.color.accent_container else R.color.surface), dpf(14f)), dpf(14f))
+    }
+
+    /** How many files of each type there are, on the filter buttons ("APK 12"); a type with none is hidden. */
     private fun countChips() {
         val l = files ?: return
         chipViews.forEachIndexed { i, v ->
             val n = if (i == 0) l.size else l.count { it.extension.equals(FILTERS[i], true) }
             v.text = FILTERS[i] + "  " + n
+            v.visibility = if (i == 0 || n > 0) View.VISIBLE else View.GONE
         }
+        if (chipViews.getOrNull(filter)?.visibility == View.GONE) { filter = 0; paintChips() }
+    }
+
+    private var searchField: EditText? = null
+
+    private fun sortButton() = iconButton(R.drawable.ic_sort, col(R.color.on_surface), "Sort") { sortMenu() }.apply {
+        background = ripple(Ui.round(col(R.color.surface), dpf(18f)), dpf(18f))
     }
 
     private val sortPrefs by lazy { getSharedPreferences("options", MODE_PRIVATE) }
+    /** The order of the list in this tab (files or apps), kept for next time. */
     private var sort: Int
-        get() = sortPrefs.getInt("fileSort", 0)
-        set(v) { sortPrefs.edit().putInt("fileSort", v).apply() }
+        get() = sortPrefs.getInt(if (tab == 1) "appSort" else "fileSort", 0)
+        set(v) { sortPrefs.edit().putInt(if (tab == 1) "appSort" else "fileSort", v).apply() }
 
-    /** The order of the file list, kept for next time. */
     private fun sortMenu() = popup { close ->
-        addView(popupHead(null, "Sort files", "The list keeps this order"))
-        SORTS.forEachIndexed { i, name ->
+        addView(popupHead(null, if (tab == 1) "Sort apps" else "Sort files", "The list keeps this order"))
+        (if (tab == 1) APP_SORTS else SORTS).forEachIndexed { i, name ->
             addView(row(name, null, if (i == sort) ImageView(context).apply {
                 setImageResource(R.drawable.ic_check)
                 imageTintList = ColorStateList.valueOf(col(R.color.accent))
@@ -244,6 +256,7 @@ class MainActivity : Page() {
     private fun searchBox(name: String, vararg beside: View) {
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         line.addView(EditText(this).apply {
+            searchField = this
             hint = name
             isSingleLine = true
             textSize = 16f
@@ -291,7 +304,14 @@ class MainActivity : Page() {
             }
             1 -> {
                 none = if (apps == null) "Reading your apps…" else "No app matches."
-                apps.orEmpty().filter { search.isEmpty() || it.label.contains(search, true) || it.pkg.contains(search, true) }.map { a ->
+                apps?.let { searchField?.hint = "Search " + it.size + " apps" }   // how many there are
+                apps.orEmpty().filter { search.isEmpty() || it.label.contains(search, true) || it.pkg.contains(search, true) }.let { l ->
+                    when (sort) {
+                        1 -> l.sortedByDescending { it.updated }
+                        2 -> l.sortedByDescending { it.size }
+                        else -> l   // by name, as the phone list gives them
+                    }
+                }.map { a ->
                     Item(a.pkg + a.updated, a.label, a.version + " · " + size(a.size), null, false, { pm.getApplicationIcon(a.info) }) { appMenu(a) }
                 }
             }
@@ -472,5 +492,6 @@ class MainActivity : Page() {
         const val REQ_OPEN = 1
         val FILTERS = listOf("All", "APK", "XAPK", "APKM", "APKS")
         val SORTS = listOf("Newest first", "Oldest first", "Name", "Largest first")
+        val APP_SORTS = listOf("Name", "Recently updated", "Largest first")
     }
 }
