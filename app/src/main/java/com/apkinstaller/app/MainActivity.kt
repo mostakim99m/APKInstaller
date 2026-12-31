@@ -166,12 +166,15 @@ class MainActivity : Page() {
     private fun filesTop() {
         val all = Phone.canReadFiles(this)
         // the list finds the files by itself, so the picker is then only a small button beside the search
-        if (all) searchBox("Search files", iconButton(R.drawable.ic_folder, col(R.color.on_accent_container), "Choose file") { pick() }.apply {
+        if (all) searchBox("Search files", iconButton(R.drawable.ic_sort, col(R.color.on_surface), "Sort") { sortMenu() }.apply {
+            background = ripple(Ui.round(col(R.color.surface), dpf(18f)), dpf(18f))
+        }, iconButton(R.drawable.ic_folder, col(R.color.on_accent_container), "Choose file") { pick() }.apply {
             background = ripple(Ui.round(col(R.color.accent_container), dpf(18f)), dpf(18f))
         }) else top.addView(mainButton("Choose file") { pick() }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         if (!Phone.canInstall(this)) setup("Allow installing apps", "Android asks for this once") { Phone.askInstall(this) }
         if (!all) { setup("Find files by itself", "Needs all files access; also for game data (OBB)") { Phone.askFiles(this) }; return }
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chipViews.clear()
         FILTERS.forEachIndexed { i, f ->
             val on = i == filter
             chips.addView(text(14f, col(if (on) R.color.on_accent_container else R.color.on_surface), true).apply {
@@ -182,8 +185,9 @@ class MainActivity : Page() {
                 background = ripple(Ui.round(col(if (on) R.color.accent_container else R.color.surface), dpf(14f)), dpf(14f))
                 isSelected = on
                 setOnClickListener { filter = i; refresh() }
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
+            }.also { chipViews.add(it) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
         }
+        countChips()
         top.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
     }
@@ -210,7 +214,34 @@ class MainActivity : Page() {
         setOnClickListener { onClick() }
     }
 
-    private fun searchBox(name: String, beside: View? = null) {
+    private val chipViews = ArrayList<TextView>()
+
+    /** How many files of each type there are, on the filter buttons ("APK 12"). */
+    private fun countChips() {
+        val l = files ?: return
+        chipViews.forEachIndexed { i, v ->
+            val n = if (i == 0) l.size else l.count { it.extension.equals(FILTERS[i], true) }
+            v.text = FILTERS[i] + "  " + n
+        }
+    }
+
+    private val sortPrefs by lazy { getSharedPreferences("options", MODE_PRIVATE) }
+    private var sort: Int
+        get() = sortPrefs.getInt("fileSort", 0)
+        set(v) { sortPrefs.edit().putInt("fileSort", v).apply() }
+
+    /** The order of the file list, kept for next time. */
+    private fun sortMenu() = popup { close ->
+        addView(popupHead(null, "Sort files", "The list keeps this order"))
+        SORTS.forEachIndexed { i, name ->
+            addView(row(name, null, if (i == sort) ImageView(context).apply {
+                setImageResource(R.drawable.ic_check)
+                imageTintList = ColorStateList.valueOf(col(R.color.accent))
+            } else null) { sort = i; close(); fill() })
+        }
+    }
+
+    private fun searchBox(name: String, vararg beside: View) {
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         line.addView(EditText(this).apply {
             hint = name
@@ -227,7 +258,7 @@ class MainActivity : Page() {
                 override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) { }
             })
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        if (beside != null) line.addView(beside, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+        beside.forEach { line.addView(it, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) }) }
         top.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
     }
 
@@ -238,7 +269,15 @@ class MainActivity : Page() {
         var none = ""
         val items: List<Item> = when (tab) {
             0 -> {
-                val l = files?.filter { (filter == 0 || it.extension.equals(FILTERS[filter], true)) && it.name.contains(search, true) }
+                countChips()
+                val l = files?.filter { (filter == 0 || it.extension.equals(FILTERS[filter], true)) && it.name.contains(search, true) }?.let { l ->
+                    when (sort) {
+                        1 -> l.sortedBy { it.lastModified() }
+                        2 -> l.sortedBy { it.name.lowercase() }
+                        3 -> l.sortedByDescending { it.length() }
+                        else -> l   // newest first, as the phone gives them
+                    }
+                }
                 none = when {
                     !Phone.canReadFiles(this) -> "Choose an APK, XAPK, APKM or APKS file,\nor open one from your file manager."
                     l == null -> "Looking for files…"
@@ -432,5 +471,6 @@ class MainActivity : Page() {
     private companion object {
         const val REQ_OPEN = 1
         val FILTERS = listOf("All", "APK", "XAPK", "APKM", "APKS")
+        val SORTS = listOf("Newest first", "Oldest first", "Name", "Largest first")
     }
 }
