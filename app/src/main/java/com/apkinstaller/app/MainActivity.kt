@@ -38,7 +38,7 @@ import java.util.concurrent.Executors
 class MainActivity : Page() {
 
     private class Item(val key: String, val title: String, val note: String, val end: String?, val bad: Boolean,
-                       val icon: (() -> Drawable?)?, val click: () -> Unit)
+                       val icon: (() -> Drawable?)?, val long: (() -> Unit)? = null, val click: () -> Unit)
 
     private var tab = 0
     private var filter = 0
@@ -247,7 +247,7 @@ class MainActivity : Page() {
                 }
                 l.orEmpty().map { f ->
                     Item(f.path + f.lastModified(), f.name, size(f.length()) + " · " + ago(f.lastModified()), f.extension.uppercase(), false,
-                        if (f.extension.equals("apk", true)) ({ apkIcon(f) }) else null) { install(Uri.fromFile(f)) }
+                        if (f.extension.equals("apk", true)) ({ apkIcon(f) }) else null, { fileMenu(f) }) { install(Uri.fromFile(f)) }
                 }
             }
             1 -> {
@@ -280,6 +280,54 @@ class MainActivity : Page() {
 
     private fun install(uri: Uri) = startActivity(Intent(this, InstallActivity::class.java).setData(uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+
+    /** Touch and hold a file: install, rename or delete it. */
+    private fun fileMenu(f: File) {
+        popup { close ->
+            fun item(icon: Int, name: String, danger: Boolean = false, run: () -> Unit) =
+                addView(action(icon, name, danger) { close(); safely(run) })
+            addView(popupHead(icons[f.path + f.lastModified()], f.name, size(f.length()) + " · " + ago(f.lastModified())))
+            item(R.drawable.ic_open, "Install") { install(Uri.fromFile(f)) }
+            item(R.drawable.ic_edit, "Rename") { rename(f) }
+            item(R.drawable.ic_delete, "Delete", danger = true) {
+                confirm("Delete this file?", f.name, "Delete") {
+                    if (f.delete()) { files = files?.filter { it != f }; fill() }
+                    else Toast.makeText(this@MainActivity, "The phone did not allow this", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    /** A new name for a file; the type at the end (.apk, .xapk …) stays, so it still opens here. */
+    private fun rename(f: File) = popup { close ->
+        addView(popupHead(null, "Rename", "." + f.extension + " stays at the end"))
+        val box = EditText(context).apply {
+            isSingleLine = true
+            textSize = 16f
+            setTextColor(col(R.color.on_surface))
+            background = Ui.round(col(R.color.chip), dpf(18f))
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setText(f.nameWithoutExtension)
+            setSelection(text.length)
+        }
+        addView(box, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(14), 0, dp(14), dp(12)) })
+        val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(10), dp(4), dp(10), dp(6)) }
+        line.addView(plainButton("Cancel") { close() }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(10) })
+        line.addView(mainButton("Rename") {
+            val name = box.text.toString().trim()
+            val to = File(f.parentFile, name + "." + f.extension)
+            when {
+                name.isEmpty() || name.any { it in "\\/:*?\"<>|" } ->
+                    Toast.makeText(this@MainActivity, "Use a name without / \\ : * ? \" < > |", Toast.LENGTH_SHORT).show()
+                to == f -> close()
+                to.exists() -> Toast.makeText(this@MainActivity, "A file with this name is already there", Toast.LENGTH_SHORT).show()
+                f.renameTo(to) -> { close(); files = files?.map { if (it == f) to else it }; fill() }
+                else -> Toast.makeText(this@MainActivity, "The phone did not allow this", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(line, cardParams())
+        box.requestFocus()
+    }
 
     private fun appMenu(a: Phone.App) {
         val open = packageManager.getLaunchIntentForPackage(a.pkg)
@@ -323,6 +371,8 @@ class MainActivity : Page() {
             h.end.text = it.end
             h.end.visibility = if (it.end == null) View.GONE else View.VISIBLE
             v.setOnClickListener { _ -> it.click() }
+            val long = it.long
+            if (long != null) v.setOnLongClickListener { _ -> long(); true } else v.setOnLongClickListener(null)
             icon(h.icon, it)
             return v
         }
